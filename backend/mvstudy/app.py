@@ -19,6 +19,7 @@ from .domains.platform.routes import platform_api
 from .domains.platform.security import read_token
 from .domains.review.private_routes import private_review_api
 from .domains.review.routes import review_api
+from .domains.submissions.routes import submissions_api
 
 BEARER_PREFIX = "Bearer "
 
@@ -72,6 +73,7 @@ def create_app(config: dict | None = None) -> Flask:
     app.register_blueprint(platform_api)
     app.register_blueprint(cases_api)
     app.register_blueprint(private_review_api)
+    app.register_blueprint(submissions_api)
     return app
 
 

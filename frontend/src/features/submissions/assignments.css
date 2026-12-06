@@ -1,0 +1,23 @@
+.assignments {
+  max-width: 800px;
+  margin: 0 auto;
+  padding: 32px 24px;
+  overflow-wrap: anywhere;
+}
+.assignments h2 { font-size: 1.2rem; }
+.assignment-card {
+  margin: 16px 0;
+  padding: 18px 20px;
+  background: white;
+  border: 1px solid #dfe4ec;
+  border-radius: 8px;
+}
+.assignment-list { list-style: none; padding-left: 0; }
+.assignment-prewrap { white-space: pre-wrap; }
+.assignment-error { color: #a52621; }
+.assignments label { display: block; margin: 12px 0 6px; }
+.assignments textarea { display: block; width: 100%; margin-bottom: 12px; }
+.assignments button { cursor: pointer; padding: 6px 10px; }
+.assignments button:disabled { cursor: default; }
+.assignment-versions { display: flex; flex-wrap: wrap; gap: 8px; }
+.assignment-versions [aria-pressed="true"] { font-weight: bold; border-color: #1d4ed8; }

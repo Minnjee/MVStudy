@@ -4,7 +4,7 @@
 """
 
 from .classes import list_members
-from .files import FileTooLarge, InvalidFile, create_file, read_bytes
+from .files import FileTooLarge, InvalidFile, create_file, file_transaction, read_bytes, safe_name
 from .identity import AuthError, load_current_actor, login
 from .models import ClassMember, File, Role, SchoolClass, User
 
@@ -18,6 +18,8 @@ __all__ = [
     "SchoolClass",
     "User",
     "create_file",
+    "file_transaction",
+    "safe_name",
     "list_members",
     "load_current_actor",
     "login",

@@ -18,6 +18,8 @@ from mvstudy.domains.cases import models as cases_models  # noqa: F401  注册�
 from mvstudy.domains.platform import models as platform_models  # noqa: F401  注册表结构
 from mvstudy.domains.review import records as review_records  # noqa: F401  注册评审记录
 
+from mvstudy.domains.submissions import models as submission_models  # noqa: F401
+
 config = context.config
 
 if config.config_file_name is not None:

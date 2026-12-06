@@ -13,6 +13,7 @@
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 import re
 from typing import Any
 from uuid import uuid4
@@ -87,7 +88,7 @@ def file_meta(row: File) -> dict[str, Any]:
     }
 
 
-def create_file(
+def _stage_file(
     session: Session,
     actor: dict[str, Any],
     *,
@@ -95,13 +96,9 @@ def create_file(
     media_type: str | None,
     data: bytes,
     max_bytes: int | None = None,
-    base_dir: str | None = None,
+    base_dir: str | None,
+    staged: list[str],
 ) -> File:
-    """新建一份文件记录并落盘；任何一步失败都不留下半成品。
-
-    调用方应使用独立会话；若在更大的事务中调用，失败会回滚该事务，
-    这正是提交、运行等场景需要的原子语义。
-    """
     user_id = (actor or {}).get("user_id")
     if not user_id:
         raise InvalidFile("缺少上传者身份。")
@@ -129,16 +126,43 @@ def create_file(
         storage_key=storage_key,
     )
     session.add(row)
-    try:
-        # 先让外键与唯一约束通过，再写盘，避免为非法记录产生孤儿文件。
-        session.flush()
-        storage.save(data, storage_key, base_dir)
-        session.commit()
-    except Exception:
-        session.rollback()
-        storage.delete(storage_key, base_dir)
-        raise
+    session.flush()
+    staged.append(storage_key)
+    storage.save(data, storage_key, base_dir)
     return row
+
+
+@contextmanager
+def file_transaction(session: Session, *, base_dir: str | None = None):
+    """Commit staged F1 files and caller rows together, removing staged bytes on failure."""
+    staged: list[str] = []
+
+    def stage(actor, **kwargs):
+        return _stage_file(session, actor, base_dir=base_dir, staged=staged, **kwargs)
+
+    try:
+        yield stage
+        session.commit()
+    except BaseException:
+        session.rollback()
+        for storage_key in staged:
+            storage.delete(storage_key, base_dir)
+        raise
+
+
+def create_file(
+    session: Session,
+    actor: dict[str, Any],
+    *,
+    name: str,
+    media_type: str | None,
+    data: bytes,
+    max_bytes: int | None = None,
+    base_dir: str | None = None,
+) -> File:
+    """Create an immutable F1 file in an independent transaction."""
+    with file_transaction(session, base_dir=base_dir) as stage:
+        return stage(actor, name=name, media_type=media_type, data=data, max_bytes=max_bytes)
 
 
 def get_owned_file(
