@@ -16,6 +16,7 @@ from .db import build_engine, build_session_factory
 from .domains.cases.routes import cases_api
 from .domains.platform import load_current_actor
 from .domains.platform.routes import platform_api
+from .domains.teaching.routes import teaching_api
 from .domains.platform.security import read_token
 from .domains.review.private_routes import private_review_api
 from .domains.review.routes import review_api
@@ -74,6 +75,7 @@ def create_app(config: dict | None = None) -> Flask:
     app.register_blueprint(cases_api)
     app.register_blueprint(private_review_api)
     app.register_blueprint(submissions_api)
+    app.register_blueprint(teaching_api)
     return app
 
 
