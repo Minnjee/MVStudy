@@ -95,6 +95,43 @@ def get_gradebook(session: Session, actor: dict, assignment_id: str) -> dict:
             
     return {"items": items}
 
+def list_assignments(session: Session, actor: dict) -> list:
+    # 如果是老师，查他创建的；如果是学生，查名单里有的
+    if actor.get("role_id") == "teacher":
+        rows = session.scalars(select(Assignment).where(Assignment.teacher_id == actor["user_id"])).all()
+    else:
+        rows = session.scalars(
+            select(Assignment)
+            .join(AssignmentRecipient, Assignment.assignment_id == AssignmentRecipient.assignment_id)
+            .where(AssignmentRecipient.student_id == actor["user_id"])
+        ).all()
+    
+    return [{
+        "assignment_id": r.assignment_id, "class_id": r.class_id, "case_id": r.case_id,
+        "version": r.version, "kind": r.kind, "title": r.title, 
+        "instructions": r.instructions, "due_at": r.due_at.isoformat()
+    } for r in rows]
+
+def get_assignment(session: Session, actor: dict, assignment_id: str) -> dict:
+    assign = session.get(Assignment, assignment_id)
+    if not assign:
+        raise TeachingError("not_found", "作业不存在。", 404)
+    
+    # 权限校验（老师看自己发的，学生看分配给自己班的）
+    if actor.get("role_id") == "teacher" and assign.teacher_id != actor["user_id"]:
+         raise TeachingError("not_found", "作业不存在或无权访问。", 404)
+    elif actor.get("role_id") == "student":
+        recip = session.get(AssignmentRecipient, (assignment_id, actor["user_id"]))
+        if not recip:
+            raise TeachingError("not_found", "作业不存在或无权访问。", 404)
+
+    return {
+        "assignment_id": assign.assignment_id, "class_id": assign.class_id,
+        "case_id": assign.case_id, "version": assign.version, "kind": assign.kind,
+        "title": assign.title, "instructions": assign.instructions, 
+        "due_at": assign.due_at.isoformat()
+    }
+
 def grade_submission(session: Session, actor: dict, submission_id: str, body: dict) -> dict:
     _require_teacher(actor)
     score = body.get("score")
