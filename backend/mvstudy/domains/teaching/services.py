@@ -6,6 +6,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 from ..platform.models import ClassMember
 from .models import Assignment, AssignmentRecipient, Grade
+from ..submissions.models import Submission
 
 class TeachingError(Exception):
     def __init__(self, code: str, message: str, status: int):
@@ -54,7 +55,7 @@ def create_assignment(session: Session, actor: dict, body: dict) -> dict: #发�
         session.rollback()
         raise TeachingError("server_error", f"发布失败: {str(e)}", 500)
 
-def get_gradebook(session: Session, actor: dict, assignment_id: str) -> dict:  #查成绩单
+def get_gradebook(session: Session, actor: dict, assignment_id: str) -> dict:
     _require_teacher(actor)
     assign = session.get(Assignment, assignment_id)
     if not assign:
@@ -62,23 +63,60 @@ def get_gradebook(session: Session, actor: dict, assignment_id: str) -> dict:  #
     if not any(c.get("class_id") == assign.class_id for c in actor.get("classes", [])):
          raise TeachingError("not_found", "作业不存在或无权访问。", 404)
 
+    # 拿到应交名单
     recipients = session.scalars(select(AssignmentRecipient).where(AssignmentRecipient.assignment_id == assignment_id)).all()
     items = []
+    
     for r in recipients:
-        # TODO: 等 submissions 表建好，这里要联表查最新提交，并验证 submission_id
-        # 目前先给前端提供 missing 状态
-        items.append({
-            "student_id": r.student_id, "submission_id": None, "revision": None,
-            "status": "missing", "score": None, "comment": None
-        })
+        # 联查 9 号同学的提交记录，找该学生该作业的最新版本 (revision 最大的)
+        latest_sub = session.scalars(
+            select(Submission)
+            .where(Submission.assignment_id == assignment_id, Submission.student_id == r.student_id)
+            .order_by(Submission.revision.desc())
+        ).first()
+        
+        if not latest_sub:
+            # 没交作业 -> missing
+            items.append({
+                "student_id": r.student_id, "submission_id": None, "revision": None,
+                "status": "missing", "score": None, "comment": None
+            })
+        else:
+            # 查你自己的成绩表
+            grade = session.get(Grade, latest_sub.submission_id)
+            items.append({
+                "student_id": r.student_id,
+                "submission_id": latest_sub.submission_id,
+                "revision": latest_sub.revision,
+                "status": "graded" if grade else "pending",
+                "score": float(grade.score) if grade else None,
+                "comment": grade.comment if grade else None
+            })
+            
     return {"items": items}
 
-def grade_submission(session: Session, actor: dict, submission_id: str, body: dict) -> dict:  #批改打分
+def grade_submission(session: Session, actor: dict, submission_id: str, body: dict) -> dict:
     _require_teacher(actor)
     score = body.get("score")
     if score is None or not isinstance(score, (int, float)) or not (0 <= score <= 100):
         raise TeachingError("invalid_score", "分数必须在0-100之间。", 400)
 
+    # 【核心新增】防旧版错批校验（Spec 18号票要求）
+    current_sub = session.get(Submission, submission_id)
+    if not current_sub:
+        raise TeachingError("not_found", "提交记录不存在。", 404)
+
+    # 查有没有比当前版本更新的提交
+    newer_sub = session.scalars(
+        select(Submission)
+        .where(Submission.assignment_id == current_sub.assignment_id, 
+               Submission.student_id == current_sub.student_id, 
+               Submission.revision > current_sub.revision)
+    ).first()
+    if newer_sub:
+        raise TeachingError("stale_submission", "教师保存前已有新版本。", 409)
+
+    # 写入或更新成绩
     try:
         grade = session.get(Grade, submission_id)
         if not grade:

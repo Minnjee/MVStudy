@@ -31,8 +31,10 @@ class AssignmentRecipient(Base):  #作业应交名单
 
 class Grade(Base):  #成绩
     __tablename__ = "grades"
-    # 等 9 号同学建好 submissions 表后，需要补上 ForeignKey("submissions.submission_id")
-    submission_id: Mapped[str] = mapped_column(Text, primary_key=True)
+    submission_id: Mapped[str] = mapped_column(
+        ForeignKey("submissions.submission_id", name="fk_grades_submission"), 
+        primary_key=True
+    )
     grader_id: Mapped[str] = mapped_column(ForeignKey("users.user_id", name="fk_grades_grader"), nullable=False)
     score: Mapped[Decimal] = mapped_column(Numeric(5, 2), nullable=False)
     comment: Mapped[str] = mapped_column(Text, default="")

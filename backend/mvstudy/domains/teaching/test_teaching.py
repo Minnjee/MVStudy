@@ -23,6 +23,23 @@ class TeachingTest(unittest.TestCase):
         def before():
             g.current_actor = TEACHER
 
+    def test_grade_submission_success(self):
+        # 1. 模拟 Submission 表里查到了这条提交记录
+        mock_sub = MagicMock()
+        mock_sub.assignment_id = "a1"
+        mock_sub.student_id = "u-s01"
+        mock_sub.revision = 1
+        self.mock_session.get.return_value = mock_sub
+        
+        # 2. 模拟查找是否更新版本时，返回 None（说明这是最新版，允许批改）
+        self.mock_session.scalars.return_value.first.return_value = None
+
+        # 3. 发送批改请求
+        resp = self.client.put("/api/submissions/s-mock-1/grade", json={"score": 95, "comment": "很棒"})
+        
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.json["score"], 95.0)
+        self.mock_session.commit.assert_called_once()
     def test_create_assignment_success(self):
         # 模拟查出 2 个学生
         mock_stu1, mock_stu2 = MagicMock(), MagicMock()
@@ -39,27 +56,26 @@ class TeachingTest(unittest.TestCase):
         self.assertEqual(resp.json["recipient_count"], 2)
 
     def test_gradebook_success(self):
-        # 模拟作业
+        # 1. 模拟作业存在
         mock_assign = MagicMock()
         mock_assign.class_id = "c1"
         self.mock_session.get.return_value = mock_assign
-        
-        # 模拟名单
+            
+        # 2. 模拟名单里有 1 个学生
         mock_r1 = MagicMock()
         mock_r1.student_id = "u-s01"
         self.mock_session.scalars.return_value.all.return_value = [mock_r1]
+            
+        # 3. 模拟查最新提交记录时返回 None（证明这个学生没交）
+        self.mock_session.scalars.return_value.first.return_value = None
 
+        # 4. 发送查询请求
         resp = self.client.get("/api/assignments/a1/gradebook")
+            
         self.assertEqual(resp.status_code, 200)
         self.assertEqual(len(resp.json["items"]), 1)
         self.assertEqual(resp.json["items"][0]["status"], "missing")
-
-    def test_grade_submission_success(self):
-        self.mock_session.get.return_value = None # 无成绩记录
-        resp = self.client.put("/api/submissions/s-123/grade", json={"score": 95, "comment": "很棒"})
-        self.assertEqual(resp.status_code, 200)
-        self.assertEqual(resp.json["score"], 95.0)
-        self.mock_session.commit.assert_called_once()
+    
 
     def test_invalid_score(self):
         resp = self.client.put("/api/submissions/s-123/grade", json={"score": 101})
