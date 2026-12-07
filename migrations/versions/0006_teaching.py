@@ -57,9 +57,16 @@ def upgrade() -> None:
         sa.PrimaryKeyConstraint("submission_id"),
     )
     op.create_index("ix_grades_grader_id", "grades", ["grader_id"], unique=False)
-
+    
+    op.create_foreign_key(
+        "fk_submissions_recipient",
+        "submissions", "assignment_recipients",
+        ["assignment_id", "student_id"],
+        ["assignment_id", "student_id"],
+    )
 
 def downgrade() -> None:
+    op.drop_constraint("fk_submissions_recipient", "submissions", type_="foreignkey")
     op.drop_index("ix_grades_grader_id", table_name="grades")
     op.drop_table("grades")
     op.drop_table("assignment_recipients")
