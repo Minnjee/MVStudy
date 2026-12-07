@@ -10,7 +10,7 @@ from mvstudy.db import Base
 def _gen_id(prefix: str) -> str:
     return f"{prefix}-{uuid4().hex[:8]}"
 
-class Assignment(Base):
+class Assignment(Base):  #作业任务
     __tablename__ = "assignments"
     assignment_id: Mapped[str] = mapped_column(Text, primary_key=True, default=lambda: _gen_id("a"))
     teacher_id: Mapped[str] = mapped_column(ForeignKey("users.user_id", name="fk_assignments_teacher"), nullable=False)
@@ -24,12 +24,12 @@ class Assignment(Base):
     published_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     reference_file_id: Mapped[str | None] = mapped_column(ForeignKey("files.file_id", name="fk_assignments_ref_file"), nullable=True)
 
-class AssignmentRecipient(Base):
+class AssignmentRecipient(Base):  #作业应交名单
     __tablename__ = "assignment_recipients"
     assignment_id: Mapped[str] = mapped_column(ForeignKey("assignments.assignment_id", name="fk_recipients_assignment"), primary_key=True)
     student_id: Mapped[str] = mapped_column(ForeignKey("users.user_id", name="fk_recipients_student"), primary_key=True)
 
-class Grade(Base):
+class Grade(Base):  #成绩
     __tablename__ = "grades"
     # 等 9 号同学建好 submissions 表后，需要补上 ForeignKey("submissions.submission_id")
     submission_id: Mapped[str] = mapped_column(Text, primary_key=True)

@@ -18,7 +18,7 @@ def _require_teacher(actor: dict):
     if "grade.write" not in actor.get("permissions", []):
         raise TeachingError("forbidden", "缺少 grade.write 权限。", 403)
 
-def create_assignment(session: Session, actor: dict, body: dict) -> dict:
+def create_assignment(session: Session, actor: dict, body: dict) -> dict: #发布作业
     _require_teacher(actor)
     required = ["class_id", "case_id", "version", "kind", "title", "instructions", "due_at"]
     if not all(k in body for k in required):
@@ -54,7 +54,7 @@ def create_assignment(session: Session, actor: dict, body: dict) -> dict:
         session.rollback()
         raise TeachingError("server_error", f"发布失败: {str(e)}", 500)
 
-def get_gradebook(session: Session, actor: dict, assignment_id: str) -> dict:
+def get_gradebook(session: Session, actor: dict, assignment_id: str) -> dict:  #查成绩单
     _require_teacher(actor)
     assign = session.get(Assignment, assignment_id)
     if not assign:
@@ -65,7 +65,7 @@ def get_gradebook(session: Session, actor: dict, assignment_id: str) -> dict:
     recipients = session.scalars(select(AssignmentRecipient).where(AssignmentRecipient.assignment_id == assignment_id)).all()
     items = []
     for r in recipients:
-        # TODO: 等 9 号的 submissions 表建好，这里要联表查最新提交，并验证 submission_id
+        # TODO: 等 submissions 表建好，这里要联表查最新提交，并验证 submission_id
         # 目前先给前端提供 missing 状态
         items.append({
             "student_id": r.student_id, "submission_id": None, "revision": None,
@@ -73,7 +73,7 @@ def get_gradebook(session: Session, actor: dict, assignment_id: str) -> dict:
         })
     return {"items": items}
 
-def grade_submission(session: Session, actor: dict, submission_id: str, body: dict) -> dict:
+def grade_submission(session: Session, actor: dict, submission_id: str, body: dict) -> dict:  #批改打分
     _require_teacher(actor)
     score = body.get("score")
     if score is None or not isinstance(score, (int, float)) or not (0 <= score <= 100):
