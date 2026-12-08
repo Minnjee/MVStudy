@@ -24,17 +24,28 @@ class TeachingTest(unittest.TestCase):
             g.current_actor = TEACHER
 
     def test_grade_submission_success(self):
-        # 1. 模拟 Submission 表里查到了这条提交记录
+        # 1. 模拟查 Submission 和 Assignment
         mock_sub = MagicMock()
         mock_sub.assignment_id = "a1"
         mock_sub.student_id = "u-s01"
         mock_sub.revision = 1
-        self.mock_session.get.return_value = mock_sub
         
-        # 2. 模拟查找是否更新版本时，返回 None（说明这是最新版，允许批改）
+        mock_assign = MagicMock()
+        mock_assign.class_id = "c1" # 必须和 TEACHER 权限匹配
+        
+        # 根据查询的模型返回不同 mock
+        def mock_get(model, id):
+            if model.__name__ == "Submission":
+                return mock_sub
+            if model.__name__ == "Assignment":
+                return mock_assign
+            return None
+            
+        self.mock_session.get.side_effect = mock_get
+        
+        # 2. 模拟查找是否更新版本时，返回 None
         self.mock_session.scalars.return_value.first.return_value = None
 
-        # 3. 发送批改请求
         resp = self.client.put("/api/submissions/s-mock-1/grade", json={"score": 95, "comment": "很棒"})
         
         self.assertEqual(resp.status_code, 200)
