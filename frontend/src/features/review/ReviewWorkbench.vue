@@ -5,6 +5,7 @@ import { fetchReview, reviewSource, type Review, type ReviewLanguage } from './a
 
 const props = defineProps<{ authenticated?: boolean }>()
 const lookupId = ref('')
+const editor = ref<HTMLTextAreaElement | null>(null)
 const language = ref<ReviewLanguage>('python')
 const languageDetails = {
   python: { filename: 'submission.py', checks: '括号 · 语法 · 未定义名称 · 裸 except' },
@@ -23,15 +24,24 @@ const source = computed({
 })
 const loading = ref(false)
 const error = ref('')
-const result = ref<Review | null>(null)
+type ReviewedCode = { source: string; language: ReviewLanguage }
+const displayedReview = ref<{ report: Review; code: ReviewedCode | null } | null>(null)
+const result = computed(() => displayedReview.value?.report ?? null)
+const reviewedCode = computed(() => displayedReview.value?.code ?? null)
+const isStale = computed(() => {
+  const code = reviewedCode.value
+  return code !== null && (code.source !== source.value || code.language !== language.value)
+})
+const editorLines = computed(() => source.value.split('\n'))
 const count = computed(() => result.value?.findings.length ?? 0)
-async function loadResult(action: () => Promise<Review>) {
+
+async function loadResult(action: () => Promise<Review>, code: ReviewedCode | null = null) {
   if (loading.value) return
   loading.value = true
   error.value = ''
-  result.value = null
+  displayedReview.value = null
   try {
-    result.value = await action()
+    displayedReview.value = { report: await action(), code }
   } catch (e) {
     error.value = e instanceof Error ? e.message : '无法连接评审服务'
   } finally {
@@ -40,12 +50,34 @@ async function loadResult(action: () => Promise<Review>) {
 }
 
 function review() {
-  void loadResult(() => reviewSource(source.value, props.authenticated, language.value))
+  const code = { source: source.value, language: language.value }
+  void loadResult(() => reviewSource(code.source, props.authenticated, code.language), code)
 }
 
-function clearResult() {
-  result.value = null
+function clearError() {
   error.value = ''
+}
+
+function canLocateLine(line: number) {
+  return reviewedCode.value !== null && !isStale.value
+    && Number.isInteger(line) && line >= 1 && line <= editorLines.value.length
+}
+
+function locateLine(line: number) {
+  const input = editor.value
+  if (!input || !canLocateLine(line)) return
+  const lines = editorLines.value
+  let start = 0
+  for (let i = 0; i < line - 1; i++) start += lines[i].length + 1
+
+  input.focus({ preventScroll: true })
+  input.setSelectionRange(start, start + lines[line - 1].length)
+  // The editor does not wrap code, so each source line occupies one visual row.
+  const style = getComputedStyle(input)
+  const rowTop = parseFloat(style.paddingTop) + (line - 1) * parseFloat(style.lineHeight)
+  input.scrollTop = Math.max(0, rowTop - input.clientHeight / 3)
+  input.scrollLeft = 0
+  input.scrollIntoView({ block: 'nearest', inline: 'nearest' })
 }
 
 function restoreReview() {
@@ -73,32 +105,49 @@ function restoreReview() {
             <div><strong>提交代码</strong><small>{{ details.filename }}</small></div>
             <label class="review-language">
               代码语言
-              <select v-model="language" :disabled="loading" @change="clearResult">
+              <select v-model="language" :disabled="loading" @change="clearError">
                 <option value="python">Python</option>
                 <option value="c">C</option>
                 <option value="java">Java</option>
               </select>
             </label>
           </div>
-          <textarea v-model="source" :readonly="loading" spellcheck="false" aria-label="待评审代码" @input="clearResult"></textarea>
+          <textarea ref="editor" v-model="source" :readonly="loading" wrap="off" spellcheck="false" aria-label="待评审代码" @input="clearError"></textarea>
           <div class="editor-foot">
             <span>静态检查不会运行代码</span>
             <button type="button" :disabled="loading" @click="review">{{ loading ? '分析中…' : '开始评审' }}</button>
           </div>
         </div>
-        <div class="panel result"><div class="panel-head"><div><strong>评审结果</strong><small>仅供教学参考，由教师确认</small></div><span class="count">{{ count }} 条</span></div>
+        <div class="panel result"><div class="panel-head"><div><strong>评审结果</strong><small>仅供教学参考，由教师确认</small></div><span v-if="result && !isStale" class="count">{{ count }} 条</span></div>
           <div v-if="loading" class="notice" role="status">正在读取评审结果…</div>
           <div v-else-if="error" class="notice error" role="alert">{{ error }}</div>
+          <div v-else-if="isStale" class="notice review-stale" role="status">
+            <strong>代码或语言已修改。</strong> 请重新开始评审，查看当前版本的建议。
+          </div>
           <div v-else-if="!result" class="empty"><div class="spark">✦</div><b>等待开始评审</b><span>提交代码后，建议会显示在这里。</span></div>
           <div v-else class="findings">
             <div class="summary" role="status">{{ result.summary }} · 规则版本 {{ result.rule_version }}</div>
             <p v-if="authenticated" class="review-record-id">评审编号：<code>{{ result.review_id }}</code></p>
+            <p v-if="!reviewedCode" class="review-location-note">历史评审未保存源码，行号仅供参考。</p>
+            <p v-else-if="count" class="review-location-note">点击行号可跳到编辑框中的对应代码。</p>
             <article v-for="finding in result.findings" :key="finding.id" class="finding">
               <div class="finding-top">
                 <span :class="['severity', finding.severity]">
                   {{ finding.category === 'style' ? '代码风格' : '潜在正确性问题' }}
                 </span>
-                <span>{{ finding.file }} · 第 {{ finding.line_start }} 行</span>
+                <span class="finding-location">
+                  <span>{{ finding.file }}</span>
+                  <button
+                    v-if="canLocateLine(finding.line_start)"
+                    type="button"
+                    class="review-line-link"
+                    :aria-label="'定位到第 ' + finding.line_start + ' 行'"
+                    @click="locateLine(finding.line_start)"
+                  >
+                    第 {{ finding.line_start }} 行
+                  </button>
+                  <span v-else>第 {{ finding.line_start }} 行</span>
+                </span>
               </div>
               <b>{{ finding.title }}</b>
               <p>{{ finding.description }}</p>
@@ -124,4 +173,20 @@ function restoreReview() {
 .review-language { color: #34425a; font-size: .75rem; }
 .review-language select { min-height: 44px; margin-inline-start: 4px; border: 1px solid #767d8b; border-radius: 8px; background: #fff; color: inherit; font: inherit; padding-inline: 6px; }
 .review-language select:focus-visible, .editor textarea:focus-visible { outline: 2px solid #4b3cb0; outline-offset: -2px; }
+.editor textarea { white-space: pre; }
+.review-location-note { color: #49566b; font-size: .8125rem; }
+.review-stale { margin: 16px; }
+.finding-top { align-items: center; flex-wrap: wrap; gap: 8px; }
+.finding-location { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 6px; color: #49566b; }
+.review-line-link {
+  min-height: 44px;
+  padding: 6px 8px;
+  background: #f0efff;
+  color: #3d329b;
+  font-size: .8125rem;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.review-line-link:hover { background: #e4e0ff; }
+.review-line-link:focus-visible { outline: 2px solid #4b3cb0; outline-offset: 2px; }
 </style>
