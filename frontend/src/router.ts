@@ -1,5 +1,6 @@
 import { createRouter, createWebHistory } from "vue-router";
 import { CaseDetailPage, CaseListPage } from "./features/cases";
+import { RunExperimentPage } from "./features/experiments";
 import AdminRolesPage from "./features/platform/AdminRolesPage.vue";
 import AdminUsersPage from "./features/platform/AdminUsersPage.vue";
 import HomePage from "./features/platform/HomePage.vue";
@@ -19,6 +20,8 @@ const router = createRouter({
     { path: "/", name: "home", component: HomePage },
     { path: "/cases", name: "cases", component: CaseListPage, meta: { permission: "case.read" } },
     { path: "/cases/:caseId/versions/:version", name: "case-detail", component: CaseDetailPage, meta: { permission: "case.read" } },
+    // 14 号票：从指定案例版本启动实验；caseId/version 由 URL 携带，实验页不再写死 edge-case。
+    { path: "/cases/:caseId/versions/:version/experiments", name: "case-experiments", component: RunExperimentPage, meta: { permission: "case.read", title: "在线实验" } },
     { path: "/student/assignments", name: "student-assignments", component: AssignmentListPage, meta: { permission: "submission.write", title: "我的任务" } },
     { path: "/student/assignments/:assignmentId", name: "student-assignment", component: AssignmentDetailPage, meta: { permission: "submission.write", title: "任务详情" } },
     { path: "/submissions/inspect-files", component: InspectFilesPage, meta: { permission: "submission.write", title: "作业附件预检" } },

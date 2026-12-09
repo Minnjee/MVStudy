@@ -1,3 +1,5 @@
+import { getToken } from '../platform'
+
 export type ParamRule = {
   type: 'integer' | 'number' | 'string'
   minimum?: number
@@ -23,20 +25,29 @@ export type Run = {
 
 const BASE = import.meta.env.VITE_API_URL || ''
 
-// 01 号接入 JWT 后改为 Authorization；当前与后端 demo 一致用 X-Actor。
-const ACTOR = { user_id: 'u1', role_id: 'student' }
+/**
+ * 14 号票起本域已注册进正式应用，身份与其它域一致走 01 号的 Bearer 凭证。
+ * 不再发 X-Actor：后端只在本地测试宿主才认那个请求头，正式应用里它等于未登录。
+ */
+function authHeaders(): Headers {
+  const headers = new Headers()
+  const token = getToken()
+  if (token) headers.set('Authorization', `Bearer ${token}`)
+  return headers
+}
 
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
-  const headers = new Headers(init.headers)
-  headers.set('X-Actor', JSON.stringify(ACTOR))
+  const headers = authHeaders()
+  new Headers(init.headers).forEach((value, key) => headers.set(key, value))
   const response = await fetch(`${BASE}${path}`, { ...init, headers })
   const data = await response.json().catch(() => ({}))
   if (!response.ok) throw new Error(data.error?.message || `请求失败（${response.status}）`)
   return data as T
 }
 
+/** A1：取指定案例版本绑定的登记算法；参数由该版本的 case_algorithms 决定。 */
 export function listAlgorithms(caseId = 'edge-case', version = 1): Promise<{ items: Algorithm[] }> {
-  return request(`/api/algorithms?case_id=${caseId}&version=${version}`)
+  return request(`/api/algorithms?case_id=${encodeURIComponent(caseId)}&version=${version}`)
 }
 
 export function submitRun(body: {
@@ -58,18 +69,26 @@ export function getRun(runId: string): Promise<Run> {
   return request(`/api/runs/${runId}`)
 }
 
-// 01 号 F1 就绪后，产物下载改走 F1 授权地址。
 export function outputUrl(runId: string, fileId: string): string {
-  return `${BASE}/api/runs/${runId}/outputs/${fileId}`
+  return `${BASE}/api/runs/${encodeURIComponent(runId)}/outputs/${encodeURIComponent(fileId)}`
 }
 
-// 本地样例：把选中的图片登记为 file_id。F1 就绪后改走 F1 上传。
+/** 产物按运行编号取，并带上本人的 Bearer 凭证。 */
+export async function fetchOutput(runId: string, fileId: string): Promise<Blob> {
+  const response = await fetch(outputUrl(runId, fileId), {
+    headers: authHeaders(),
+  })
+  if (!response.ok) throw new Error(`产物下载失败（${response.status}）`)
+  return response.blob()
+}
+
+/** 本地样例：把选中的图片登记为 file_id。F1 就绪后改走 F1 上传。 */
 export async function registerLocalImage(file: File): Promise<{ file_id: string }> {
   const form = new FormData()
   form.append('file', file)
   const response = await fetch(`${BASE}/api/experiments/local-files`, {
     method: 'POST',
-    headers: { 'X-Actor': JSON.stringify(ACTOR) },
+    headers: authHeaders(),
     body: form,
   })
   const data = await response.json().catch(() => ({}))

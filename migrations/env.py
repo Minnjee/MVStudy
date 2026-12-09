@@ -15,6 +15,7 @@ from sqlalchemy import engine_from_config, pool
 from mvstudy.config import load_config
 from mvstudy.db import Base
 from mvstudy.domains.cases import models as cases_models  # noqa: F401  注册案例目录
+from mvstudy.domains.experiments import models as experiment_models  # noqa: F401
 from mvstudy.domains.platform import models as platform_models  # noqa: F401  注册表结构
 from mvstudy.domains.review import records as review_records  # noqa: F401  注册评审记录
 

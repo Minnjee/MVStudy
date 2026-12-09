@@ -11,3 +11,5 @@ psycopg[binary]>=3.2,<4
 PyJWT>=2.9,<3
 python-dotenv>=1.0,<2
 pytest>=8.0,<9
+# 13 号票的本地样例算子 edge/1 需要它；执行期导入，登记与校验不依赖。
+Pillow>=10,<12

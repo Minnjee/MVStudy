@@ -13,7 +13,7 @@
  *    用 `Promise.allSettled` 那种思路：谁的字节没了就只在那一块显示原因。
  */
 
-import { computed, onMounted, reactive, ref } from "vue";
+import { computed, onUnmounted, reactive, ref, watch } from "vue";
 import { RouterLink, useRoute, useRouter } from "vue-router";
 import {
   ApiError,
@@ -57,6 +57,19 @@ const expired = ref(false);
 /** 404 单独一种状态：链接贴错了还是案例被删了，说清楚比一句"加载失败"有用。 */
 const missing = ref(false);
 
+/**
+ * 14 号票：只有绑定了算法的版本才有实验入口。
+ * 阅读版（algorithms 为空）不显示按钮——不是隐藏，而是这个版本确实没有可运行的东西。
+ */
+const experimentPath = computed(
+  () => `/cases/${caseId.value}/versions/${version.value}/experiments`,
+);
+const algorithmLabels = computed(() =>
+  (detail.value?.algorithms ?? [])
+    .map((item) => `${item.algorithm_id} v${item.algorithm_version}`)
+    .join("、"),
+);
+
 function messageOf(cause: unknown): string {
   return cause instanceof ApiError ? cause.message : "加载失败，请稍后重试。";
 }
@@ -82,23 +95,33 @@ function anchorId(materialId: string, index: number): string {
   return `sec-${materialId}-${index + 1}`;
 }
 
-async function loadContents(materials: CaseMaterial[]): Promise<void> {
+let context = 0;
+onUnmounted(() => { context++; });
+
+async function loadContents(materials: CaseMaterial[], id: string, ver: number, active: number): Promise<void> {
   loadingIds.value = materials.map((item) => item.material_id);
   await Promise.all(
     materials.map(async (item) => {
       try {
-        contents[item.material_id] = await readMaterial(caseId.value, version.value, item.material_id);
+        const data = await readMaterial(id, ver, item.material_id);
+        if (active === context) contents[item.material_id] = data;
       } catch (cause) {
         // 单份材料失败只影响它自己；403/404 都不该让整页变成错误页。
-        failures[item.material_id] = messageOf(cause);
+        if (active === context) failures[item.material_id] = messageOf(cause);
       } finally {
-        loadingIds.value = loadingIds.value.filter((id) => id !== item.material_id);
+        if (active === context) loadingIds.value = loadingIds.value.filter((id) => id !== item.material_id);
       }
     }),
   );
 }
 
 async function load(): Promise<void> {
+  const active = ++context;
+  const id = caseId.value;
+  const ver = version.value;
+  Object.keys(contents).forEach((key) => delete contents[key]);
+  Object.keys(failures).forEach((key) => delete failures[key]);
+  loadingIds.value = [];
   loading.value = true;
   error.value = "";
   expired.value = false;
@@ -112,9 +135,11 @@ async function load(): Promise<void> {
   }
 
   try {
-    const data = await readCase(caseId.value, version.value);
+    const data = await readCase(id, ver);
+    if (active !== context) return;
     detail.value = data;
   } catch (cause) {
+    if (active !== context) return;
     if (cause instanceof ApiError && cause.status === 404) missing.value = true;
     expired.value = cause instanceof ApiError && cause.status === 401;
     error.value = messageOf(cause);
@@ -122,7 +147,7 @@ async function load(): Promise<void> {
     return;
   }
   loading.value = false;
-  void loadContents(detail.value.materials);
+  void loadContents(detail.value.materials, id, ver, active);
 }
 
 /** 有浏览历史就回退，保住列表页的筛选条件（它们存在 URL 里）；否则直接去列表。 */
@@ -131,7 +156,7 @@ function goBack(): void {
   else void router.push("/cases");
 }
 
-onMounted(load);
+watch([caseId, version], load, { immediate: true });
 </script>
 
 <template>
@@ -177,8 +202,12 @@ onMounted(load);
         <p class="meta">
           材料 {{ detail.materials.length }} 份<template v-if="detail.algorithms.length">
             · 算法 {{ detail.algorithms.length }} 个</template>
-          <template v-else> · 算法绑定尚未接入（14 号票）</template>
         </p>
+        <div v-if="detail.algorithms.length" class="launch">
+          <p class="bound">已绑定算法：{{ algorithmLabels }}</p>
+          <RouterLink class="primary" :to="experimentPath">启动实验</RouterLink>
+        </div>
+        <p v-else class="meta">本版未绑定算法，只提供阅读材料。</p>
       </section>
 
       <section v-if="!detail.materials.length" class="card">
@@ -385,6 +414,36 @@ h2 {
 }
 .meta.warn {
   color: #b54708;
+}
+/* 14 号票：绑定算法的版本才出现的启动入口。 */
+.launch {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px dashed #e2e6ec;
+}
+.bound {
+  margin: 0;
+  color: #475467;
+  font-size: 12px;
+  font-family: Consolas, "Courier New", monospace;
+}
+.primary {
+  flex: none;
+  padding: 7px 14px;
+  background: #1d4ed8;
+  border: 1px solid #1d4ed8;
+  border-radius: 6px;
+  color: #fff;
+  font-size: 13px;
+  font-weight: 500;
+  text-decoration: none;
+}
+.primary:hover {
+  background: #1e40af;
 }
 .material-head {
   display: flex;

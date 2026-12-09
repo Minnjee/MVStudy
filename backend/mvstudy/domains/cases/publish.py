@@ -9,6 +9,11 @@
 材料字节不在这里：调用方先用 F1 上传拿到 ``file_id``，C2 只登记引用。
 这一步也是"学生从文件路径读不到答案"能成立的前提——材料行带着 visibility，
 而 F1 的下载接口只按 ``owner_id`` 授权。
+
+算法绑定（14 号票）与材料同一事务落库：绑定按版本存行，旧版本的行永不改写，
+所以"升级算法后从旧链接进入仍带原版本"是数据结构保证的，不靠调用方自觉。
+登记版本是否存在问 A1 的 ``get_algorithm()``——未登记的版本一律 400，
+否则库里会留下永远启动不起来的绑定。
 """
 
 from __future__ import annotations
@@ -19,11 +24,12 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from mvstudy.domains.experiments import get_algorithm
 from mvstudy.domains.platform import File
 
 from . import access
 from .errors import CatalogError, invalid, invalid_material, not_found, unknown_algorithm
-from .models import MATERIAL_KINDS, VISIBILITIES, Case, CaseVersion, Material
+from .models import MATERIAL_KINDS, VISIBILITIES, Case, CaseAlgorithm, CaseVersion, Material
 
 # case_id 会出现在 URL 路径里，只允许小写字母/数字/连字符，2~63 位。
 CASE_ID_PATTERN = re.compile(r"^[a-z0-9][a-z0-9-]{1,62}$")
@@ -54,6 +60,7 @@ def create_case(
         session.add(_version_row(case_id, 1, body))
         session.flush()
         _write_materials(session, case_id, 1, body["materials"])
+        _write_algorithms(session, case_id, 1, body["algorithms"])
         session.commit()
     except IntegrityError as error:
         # 唯一可能撞的约束就是 cases 主键（并发下两个请求同时过了上面的检查）。
@@ -90,6 +97,7 @@ def publish_version(
         session.add(_version_row(case_id, version, body))
         session.flush()
         _write_materials(session, case_id, version, body["materials"])
+        _write_algorithms(session, case_id, version, body["algorithms"])
         # 同一事务里拨指针；旧版本行原样保留，旧链接才仍能打开旧版。
         case.current_version = version
         session.commit()
@@ -119,14 +127,56 @@ def _validate(payload: dict | None) -> dict:
         raise invalid_material("materials 至少要有一项。")
     body["materials"] = [_validate_material(item) for item in materials]
 
-    algorithms = payload.get("algorithms") or []
+    algorithms = payload.get("algorithms", [])
     if not isinstance(algorithms, list):
         raise invalid("algorithms 必须是数组。")
-    if algorithms:
-        # 3 号的算法目录（A1）还没接入。静默丢弃会让调用方以为绑定成功了，
-        # 所以这里明确拒绝，等 14 号票接上再放开。
-        raise unknown_algorithm("算法目录尚未接入，暂不支持绑定算法。")
+    # 空数组合法：阅读版不绑定算法，详情页因此只显示材料。
+    body["algorithms"] = _dedupe_algorithms(
+        [_validate_algorithm(item) for item in algorithms]
+    )
     return body
+
+
+def _validate_algorithm(item: object) -> dict:
+    """一项算法绑定：两个字段都必填，且必须能在 A1 的登记目录里查到。"""
+
+    if not isinstance(item, dict):
+        raise invalid("algorithms 的每一项必须是对象。")
+
+    algorithm_id = item.get("algorithm_id")
+    algorithm_version = item.get("algorithm_version")
+    if not isinstance(algorithm_id, str) or not algorithm_id.strip():
+        raise invalid("algorithms 的 algorithm_id 不能为空。")
+    if not isinstance(algorithm_version, str) or not algorithm_version.strip():
+        raise invalid("algorithms 的 algorithm_version 不能为空。")
+
+    algorithm_id = algorithm_id.strip()
+    algorithm_version = algorithm_version.strip()
+    try:
+        registered = get_algorithm(algorithm_id, algorithm_version)
+    except Exception as error:  # 登记目录本身坏了，不能当成"算法不存在"
+        raise CatalogError(
+            "algorithm_catalog_unavailable", "算法目录暂时不可用，请稍后重试。", 503
+        ) from error
+    if registered is None:
+        raise unknown_algorithm(
+            f"算法 {algorithm_id} 的版本 {algorithm_version} 未登记。"
+        )
+    return {"algorithm_id": algorithm_id, "algorithm_version": algorithm_version}
+
+
+def _dedupe_algorithms(items: list[dict]) -> list[dict]:
+    """同一版里重复声明同一个算法只留一条。四列联合主键撞了会 500，这里先折叠。"""
+
+    seen: set[tuple[str, str]] = set()
+    unique: list[dict] = []
+    for item in items:
+        key = (item["algorithm_id"], item["algorithm_version"])
+        if key in seen:
+            continue
+        seen.add(key)
+        unique.append(item)
+    return unique
 
 
 def _validate_material(item: object) -> dict:
@@ -204,6 +254,23 @@ def _write_materials(
                 file_id=item["file_id"],
                 title=item["title"],
                 visibility=item["visibility"],
+            )
+        )
+    session.flush()
+
+
+def _write_algorithms(
+    session: Session, case_id: str, version: int, algorithms: list[dict]
+) -> None:
+    """绑定行与版本行同生共死：每版重新声明，旧版的行不改、不删。"""
+
+    for item in algorithms:
+        session.add(
+            CaseAlgorithm(
+                case_id=case_id,
+                version=version,
+                algorithm_id=item["algorithm_id"],
+                algorithm_version=item["algorithm_version"],
             )
         )
     session.flush()

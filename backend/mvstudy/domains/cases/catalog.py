@@ -19,6 +19,7 @@ from sqlalchemy.orm import Session
 from mvstudy.domains.platform import File, read_bytes
 
 from . import access
+from .bindings import list_algorithm_bindings
 from .content import parse_material
 from .errors import not_found
 from .models import MATERIAL_KINDS, Case, CaseVersion, Material
@@ -120,8 +121,8 @@ def read_case(session: Session, actor: dict | None, case_id: str, version: int) 
             }
             for item in visible
         ],
-        # 14 号票接入 case_algorithms 后才有内容；02 号票固定空数组。
-        "algorithms": [],
+        # 绑定按版本读：升级后的新版本有自己的绑定，旧版本仍返回旧算法版本。
+        "algorithms": list_algorithm_bindings(session, case_id, version),
     }
 
 
