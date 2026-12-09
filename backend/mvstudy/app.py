@@ -14,6 +14,7 @@ from flask_cors import CORS
 from .config import MULTIPART_OVERHEAD_BYTES, load_config
 from .db import build_engine, build_session_factory
 from .domains.cases.routes import cases_api
+from .domains.experiments import experiments_api
 from .domains.platform import load_current_actor
 from .domains.platform.routes import platform_api
 from .domains.teaching.routes import teaching_api
@@ -76,6 +77,13 @@ def create_app(config: dict | None = None) -> Flask:
     app.register_blueprint(private_review_api)
     app.register_blueprint(submissions_api)
     app.register_blueprint(teaching_api)
+    app.register_blueprint(experiments_api)
+    # 03/13 号票的本地样例产物目录；与材料字节同级但独立，不混进 F1 的存储树。
+    # 14 号票接入 A1 后，实验页第一次能在正式应用里取到算法目录，故需要这个位置。
+    app.extensions.setdefault(
+        "experiments_output_dir",
+        os.path.join(os.path.dirname(app.config["FILE_STORAGE_DIR"]), "experiments"),
+    )
     return app
 
 

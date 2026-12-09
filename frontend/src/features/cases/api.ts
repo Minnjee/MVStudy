@@ -35,7 +35,7 @@ export type CaseMaterial = {
 export type CaseDetail = CaseListItem & {
   description: string;
   materials: CaseMaterial[];
-  /** 14 号票接入 case_algorithms 之前，这里固定是空数组。 */
+  /** 14 号票：该版本绑定的登记算法。阅读版为空数组，详情页因此不显示启动入口。 */
   algorithms: { algorithm_id: string; algorithm_version: string }[];
 };
 

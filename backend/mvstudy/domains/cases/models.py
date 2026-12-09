@@ -1,8 +1,9 @@
-"""2 号域模型：案例目录、案例版本、材料。
+"""2 号域模型：案例目录、案例版本、材料、算法绑定。
 
 字段、约束以 docs/database.md「案例、材料、算法」为准。
-本域独占写入：cases、case_versions、materials（case_algorithms 待 13 号票建出
-algorithms 表后由 14 号票补入，本票不建）。
+本域独占写入：cases、case_versions、materials、case_algorithms。
+``algorithms`` 表由 13 号票负责（当前是 registry.py 的内存登记目录），
+本域不建，见 CaseAlgorithm 的说明。
 """
 
 from __future__ import annotations
@@ -114,3 +115,29 @@ class Material(Base):
     )
     title: Mapped[str] = mapped_column(Text, nullable=False)
     visibility: Mapped[str] = mapped_column(Text, nullable=False)
+
+
+class CaseAlgorithm(Base):
+    """按案例版本保存算法绑定；两个复合外键与迁移保持一致。"""
+
+    __tablename__ = "case_algorithms"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["case_id", "version"],
+            ["case_versions.case_id", "case_versions.version"],
+            name="fk_case_algorithms_case_version",
+            ondelete="CASCADE",
+        ),
+        ForeignKeyConstraint(
+            ["algorithm_id", "algorithm_version"],
+            ["algorithms.algorithm_id", "algorithms.algorithm_version"],
+            name="fk_case_algorithms_algorithm",
+            ondelete="RESTRICT",
+        ),
+        Index("ix_case_algorithms_case_version", "case_id", "version"),
+    )
+
+    case_id: Mapped[str] = mapped_column(Text, primary_key=True)
+    version: Mapped[int] = mapped_column(Integer, primary_key=True)
+    algorithm_id: Mapped[str] = mapped_column(Text, primary_key=True)
+    algorithm_version: Mapped[str] = mapped_column(Text, primary_key=True)

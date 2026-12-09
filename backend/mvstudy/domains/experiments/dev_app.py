@@ -15,6 +15,7 @@ from .routes import experiments_api
 
 def create_experiments_app() -> Flask:
     app = Flask(__name__)
+    app.config["EXPERIMENTS_DEMO"] = True  # 只在本测试宿主允许 X-Actor 身份兜底
     app.extensions["experiments_output_dir"] = tempfile.gettempdir()
     app.register_blueprint(experiments_api)
     return app

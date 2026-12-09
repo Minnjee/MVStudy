@@ -1,4 +1,4 @@
-"""02 号票验收：案例目录、材料可见范围、版本化读取。
+"""02 / 12 / 14 号票验收：案例目录、材料可见范围、版本化读取、算法绑定。
 
 真 PostgreSQL + 真迁移 + 真登录，不使用 create_all()。
 运行：python -m pytest tests/test_cases_catalog.py -q
@@ -8,6 +8,10 @@
    补了权限就等于把要验的东西绕过去了；这里反过来要证明"没有 case.write 也能读答案"。
 2. **不测材料原始字节下载接口**。C1 没有开这个口子（F1 的 owner 授权接口才是正路），
    测一个不存在的路由只会得到"路由不存在的 404"，属于假通过。
+
+14 号票的三条也在这里验：未知算法版发布失败且不留半截版本、绑定按版本独立
+（升级后旧链接仍带原算法）、阅读版为空数组而实验版有绑定；另外验 A1/A2 读的
+是同一份入库绑定，不是 registry 里的硬编码样例。
 """
 
 from __future__ import annotations
@@ -18,6 +22,8 @@ import shutil
 import sys
 import tempfile
 import unittest
+from copy import deepcopy
+from unittest.mock import patch
 from io import BytesIO
 from pathlib import Path
 
@@ -27,10 +33,12 @@ sys.path.insert(0, str(ROOT / "backend"))
 from alembic import command
 from alembic.config import Config
 from sqlalchemy import text
+from sqlalchemy.exc import IntegrityError
 
 from mvstudy.app import create_app
 from mvstudy.db import build_engine, build_session_factory
 from mvstudy.domains.cases.seed import seed as seed_cases
+from mvstudy.domains.experiments import registry
 from mvstudy.domains.platform.seed import seed as seed_platform
 
 TEST_URL = os.getenv("TEST_DATABASE_URL")
@@ -107,11 +115,12 @@ class CasesCatalogTest(unittest.TestCase):
         """每个用例都从"只有 v1 的干净案例"开始。
 
         C2 的用例会发到 v2、v3，若共用状态，"列表仍是 v1"这类断言会被
-        前一个用例污染。TRUNCATE 三张表一次完成——分开删会因为
-        ``cases.current_version`` 的循环外键在提交时失败。
+        前一个用例污染。TRUNCATE 四张表一次完成——分开删会因为
+        ``cases.current_version`` 的循环外键、以及 ``case_algorithms`` 对
+        ``case_versions`` 的外键在提交时失败。
         """
 
-        run_sql("TRUNCATE materials, case_versions, cases")
+        run_sql("TRUNCATE materials, case_algorithms, case_versions, cases")
         session = build_session_factory(build_engine(TEST_URL))()
         try:
             seed_cases(session)
@@ -573,19 +582,181 @@ class CasesCatalogTest(unittest.TestCase):
             self.assertEqual(response.status_code, 400, field)
             self.assertEqual(response.json["error"]["code"], "invalid_params", field)
 
-    def test_publish_rejects_algorithms_until_catalog_exists(self):
-        response = self.publish(
-            self.payload(algorithms=[{"algorithm_id": "edge", "algorithm_version": "1"}])
-        )
-        self.assertEqual(response.status_code, 400)
-        self.assertEqual(response.json["error"]["code"], "unknown_algorithm")
-        # 空数组是允许的：14 号票之前调用方常这么传。
-        self.assertEqual(self.publish(self.payload(algorithms=[])).status_code, 201)
-
     def test_publish_unknown_case_is_404(self):
         response = self.publish(self.payload(), case_id="nope")
         self.assertEqual(response.status_code, 404)
         self.assertEqual(response.json["error"]["code"], "not_found")
+
+    # ---- 14 号票：C2 绑定 A1 登记版本，C1 按版本回显，A1/A2 读同一份绑定 ----
+
+    def bound_algorithm(self, version: str = "1") -> dict:
+        return {"algorithm_id": "edge", "algorithm_version": version}
+
+    def algorithms_of(self, account: dict, version: int, case_id: str = "demo-edge") -> list:
+        return self.detail_for(case_id, account, version)["algorithms"]
+
+    def test_publish_binds_registered_algorithm_and_detail_returns_it(self):
+        # v1 是阅读版：种子没有绑定算法，详情页给空数组。
+        self.assertEqual(self.algorithms_of(STUDENT, 1), [])
+
+        response = self.publish(self.payload(algorithms=[self.bound_algorithm()]))
+        self.assertEqual(response.status_code, 201, response.json)
+        self.assertEqual(self.algorithms_of(STUDENT, 2), [self.bound_algorithm()])
+
+        # 旧版不受影响：v1 仍是"没有算法"的阅读版，这就是"旧链接永远旧版本"。
+        self.assertEqual(self.algorithms_of(STUDENT, 1), [])
+
+    def test_publish_rejects_unregistered_algorithm_and_writes_nothing(self):
+        response = self.publish(self.payload(algorithms=[self.bound_algorithm("9")]))
+        self.assertEqual(response.status_code, 400, response.json)
+        self.assertEqual(response.json["error"]["code"], "unknown_algorithm")
+
+        # 失败不能留下半截版本：v2 不存在，列表仍指向 v1。
+        missing = self.client().get(
+            "/api/cases/demo-edge/versions/2", headers=self.auth(STUDENT)
+        )
+        self.assertEqual(missing.status_code, 404)
+        items = self.client().get("/api/cases", headers=self.auth(STUDENT)).json["items"]
+        self.assertEqual([item["version"] for item in items], [1])
+
+    def test_algorithm_binding_is_per_version(self):
+        self.assertEqual(
+            self.publish(self.payload(algorithms=[self.bound_algorithm()])).status_code, 201
+        )
+        # 新版本不绑定算法（实验版退回阅读版）：v2 的绑定不能被 v3 改动或删除。
+        self.assertEqual(self.publish(self.payload(algorithms=[])).status_code, 201)
+
+        self.assertEqual(self.algorithms_of(STUDENT, 2), [self.bound_algorithm()])
+        self.assertEqual(self.algorithms_of(STUDENT, 3), [])
+
+    def test_upgraded_algorithm_preserves_previous_version(self):
+        upgraded = deepcopy(registry.get_algorithm("edge", "1"))
+        upgraded["algorithm_version"] = "2"
+        run_sql("INSERT INTO algorithms SELECT algorithm_id, '2', name, input_schema, "
+                "output_schema, timeout_s FROM algorithms WHERE algorithm_id = 'edge' "
+                "AND algorithm_version = '1'")
+        try:
+            with patch.dict(registry._REGISTRY, {("edge", "2"): upgraded}):
+                self.assertEqual(self.publish(self.payload(algorithms=[self.bound_algorithm()])).status_code, 201)
+                self.assertEqual(self.publish(self.payload(algorithms=[self.bound_algorithm("2")])).status_code, 201)
+                for case_version, algorithm_version in ((2, "1"), (3, "2")):
+                    self.assertEqual(self.algorithms_of(STUDENT, case_version), [self.bound_algorithm(algorithm_version)])
+                    response = self.client().get(
+                        f"/api/algorithms?case_id=demo-edge&version={case_version}", headers=self.auth(STUDENT))
+                    self.assertEqual(response.status_code, 200)
+                    self.assertEqual([item["algorithm_version"] for item in response.json["items"]], [algorithm_version])
+        finally:
+            run_sql("DELETE FROM case_algorithms WHERE algorithm_id='edge' AND algorithm_version='2'")
+            run_sql("DELETE FROM algorithms WHERE algorithm_id='edge' AND algorithm_version='2'")
+
+    def test_read_only_student_cannot_upload_or_launch_experiments(self):
+        headers = self.auth(STUDENT)
+        self.assertEqual(self.client().post("/api/runs", headers=headers, json={}).status_code, 403)
+        self.assertEqual(self.client().post("/api/experiments/local-files", headers=headers).status_code, 403)
+
+    def test_duplicate_binding_collapses_instead_of_500(self):
+        # 四列联合主键撞了会 500；C2 必须先折叠。
+        double = [self.bound_algorithm(), self.bound_algorithm()]
+        self.assertEqual(self.publish(self.payload(algorithms=double)).status_code, 201)
+        self.assertEqual(self.algorithms_of(STUDENT, 2), [self.bound_algorithm()])
+
+    def test_create_case_with_binding(self):
+        response = self.client().post(
+            "/api/cases",
+            headers=self.auth(TEACHER),
+            json={
+                "case_id": "edge-case",
+                "title": "新案例",
+                "category": "边缘检测",
+                "level": "入门",
+                "description": "第一个版本就带实验。",
+                "materials": [self.new_material("exercise", "1. 练习题")],
+                "algorithms": [self.bound_algorithm()],
+            },
+        )
+        self.assertEqual(response.status_code, 201, response.json)
+        self.assertEqual(self.algorithms_of(STUDENT, 1, "edge-case"), [self.bound_algorithm()])
+
+    def test_algorithm_catalog_lists_bound_algorithm_for_version(self):
+        self.assertEqual(
+            self.publish(self.payload(algorithms=[self.bound_algorithm()])).status_code, 201
+        )
+        headers = self.auth(STUDENT)
+
+        bound = self.client().get("/api/algorithms?case_id=demo-edge&version=2", headers=headers)
+        self.assertEqual(bound.status_code, 200, bound.json)
+        self.assertEqual([item["algorithm_id"] for item in bound.json["items"]], ["edge"])
+        # 定义来自 A1 的登记目录，实验页据此画输入项。
+        self.assertIn("input_schema", bound.json["items"][0])
+        self.assertEqual(bound.json["items"][0]["timeout_s"], 30)
+
+        reading = self.client().get("/api/algorithms?case_id=demo-edge&version=1", headers=headers)
+        self.assertEqual(reading.status_code, 200, reading.json)
+        self.assertEqual(reading.json["items"], [])
+
+        absent = self.client().get("/api/algorithms?case_id=demo-edge&version=99", headers=headers)
+        self.assertEqual(absent.status_code, 404)
+        self.assertEqual(absent.json["error"]["code"], "not_found")
+
+    def test_algorithms_endpoint_needs_real_login(self):
+        self.assertEqual(self.client().get("/api/algorithms").status_code, 401)
+        # 注册进正式应用后 X-Actor 不再能冒充身份（它只在本地测试宿主生效）。
+        spoofed = self.client().get(
+            "/api/algorithms",
+            headers={"X-Actor": json.dumps({"user_id": "u1", "role_id": "student"})},
+        )
+        self.assertEqual(spoofed.status_code, 401)
+
+    def test_run_launch_reads_published_binding(self):
+        """A2 的绑定判定必须读 case_algorithms：阅读版 404，绑定版才放行到文件校验。"""
+
+        self.assertEqual(
+            self.publish(self.payload(algorithms=[self.bound_algorithm()])).status_code, 201
+        )
+        headers = self.auth({"login": "a01", "password": "Admin@123"})
+        body = {
+            "algorithm_id": "edge",
+            "algorithm_version": "1",
+            "case_id": "demo-edge",
+            "input_file_id": "nope",
+            "params": {"low": 10, "high": 100},
+        }
+
+        unbound = self.client().post("/api/runs", headers=headers, json={**body, "version": 1})
+        self.assertEqual(unbound.status_code, 404, unbound.json)
+        self.assertIn("未绑定", unbound.json["error"]["message"])
+
+        bound = self.client().post("/api/runs", headers=headers, json={**body, "version": 2})
+        self.assertEqual(bound.status_code, 404, bound.json)
+        # 过了绑定这一关，才轮到输入文件校验——说明判定确实来自入库的绑定。
+        self.assertIn("输入文件", bound.json["error"]["message"])
+
+    def test_database_rejects_binding_to_unregistered_algorithm(self):
+        """外键（0008）是最后一道兜底：绕过 C2 直接写库，也写不进未登记的算法版本。"""
+
+        self.assertEqual(
+            self.publish(self.payload(algorithms=[self.bound_algorithm()])).status_code, 201
+        )
+        with self.assertRaises(IntegrityError):
+            run_sql(
+                "INSERT INTO case_algorithms "
+                "(case_id, version, algorithm_id, algorithm_version) "
+                "VALUES ('demo-edge', 2, 'no-such-algorithm', '1')"
+            )
+        # 回滚后该版本仍只有那一条合法绑定，说明失败的写入没有留下半行。
+        self.assertEqual(self.algorithms_of(STUDENT, 2), [self.bound_algorithm()])
+
+    def test_bound_algorithm_row_is_protected_from_delete(self):
+        """被案例版本引用的登记行不能删（RESTRICT）：删登记项前必须先处理绑定。"""
+
+        self.assertEqual(
+            self.publish(self.payload(algorithms=[self.bound_algorithm()])).status_code, 201
+        )
+        with self.assertRaises(IntegrityError):
+            run_sql(
+                "DELETE FROM algorithms "
+                "WHERE algorithm_id = 'edge' AND algorithm_version = '1'"
+            )
 
 
 if __name__ == "__main__":

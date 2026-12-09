@@ -1,8 +1,9 @@
 """02 号域内单元测试：不依赖数据库、不依赖 Flask。
 
-覆盖两件事：
+覆盖三件事：
 - content.py：Markdown 切章节、notebook 静态解析（顺序、不返回 outputs、损坏降级）
 - access.py：功能权限、案例维护权限、材料可见范围
+- publish.py：14 号票的算法绑定校验（登记版本存在性、去重、字段类型）
 
 运行：PYTHONPATH=backend python -m pytest backend/mvstudy/domains/cases -q
 """
@@ -30,6 +31,7 @@ from mvstudy.domains.cases.content import (
     split_markdown,
 )
 from mvstudy.domains.cases.errors import CatalogError
+from mvstudy.domains.cases.publish import _validate
 
 STUDENT = {"user_id": "u1", "role_id": "student", "permissions": ["case.read"]}
 TEACHER = {"user_id": "u2", "role_id": "teacher", "permissions": ["case.read", "case.write"]}
@@ -247,6 +249,78 @@ class VisibilityTest(unittest.TestCase):
                          ["course", "course"])
         self.assertEqual(len(visible_materials(TEACHER, items)), 4)
         self.assertEqual(visible_materials(None, items), [])
+
+
+class AlgorithmBindingValidationTest(unittest.TestCase):
+    """14 号票：C2 的算法绑定校验。纯函数，不连库、不依赖 Flask。
+
+    这层校验是"未知算法版发布失败"的唯一实现点：库里没有 algorithms 表，
+    后两列的外键还不存在，防住脏绑定的只能是发布时的这次查询。
+    """
+
+    def payload(self, **overrides) -> dict:
+        body = {
+            "title": "边缘检测入门",
+            "category": "边缘检测",
+            "level": "入门",
+            "description": "说明",
+            "materials": [
+                {"kind": "lecture", "file_id": "f1", "title": "讲义", "visibility": "course"}
+            ],
+        }
+        body.update(overrides)
+        return body
+
+    def test_omitted_or_empty_algorithms_is_allowed(self):
+        self.assertEqual(_validate(self.payload())["algorithms"], [])
+        self.assertEqual(_validate(self.payload(algorithms=[]))["algorithms"], [])
+
+    def test_registered_algorithm_is_accepted_and_trimmed(self):
+        body = _validate(
+            self.payload(algorithms=[{"algorithm_id": " edge ", "algorithm_version": " 1 "}])
+        )
+        self.assertEqual(body["algorithms"], [{"algorithm_id": "edge", "algorithm_version": "1"}])
+
+    def test_unregistered_version_is_rejected(self):
+        for item in (
+            {"algorithm_id": "edge", "algorithm_version": "2"},
+            {"algorithm_id": "nope", "algorithm_version": "1"},
+        ):
+            with self.assertRaises(CatalogError, msg=str(item)) as caught:
+                _validate(self.payload(algorithms=[item]))
+            self.assertEqual(caught.exception.code, "unknown_algorithm", str(item))
+            self.assertEqual(caught.exception.status, 400)
+
+    def test_malformed_entries_are_rejected(self):
+        for item in (
+            {"algorithm_version": "1"},
+            {"algorithm_id": "edge"},
+            {"algorithm_id": "   ", "algorithm_version": "1"},
+            {"algorithm_id": "edge", "algorithm_version": 1},
+            "edge/1",
+            ["edge", "1"],
+        ):
+            with self.assertRaises(CatalogError, msg=str(item)) as caught:
+                _validate(self.payload(algorithms=[item]))
+            self.assertEqual(caught.exception.code, "invalid_params", str(item))
+
+    def test_non_list_algorithms_is_rejected(self):
+        for value in (None, False, 0, "", {}, "edge/1", {"algorithm_id": "edge", "algorithm_version": "1"}):
+            with self.assertRaises(CatalogError) as caught:
+                _validate(self.payload(algorithms=value))
+            self.assertEqual(caught.exception.code, "invalid_params")
+
+    def test_duplicates_collapse_into_one_row(self):
+        # 四列联合主键撞了会 500；这里必须先折叠。
+        body = _validate(
+            self.payload(
+                algorithms=[
+                    {"algorithm_id": "edge", "algorithm_version": "1"},
+                    {"algorithm_id": " edge", "algorithm_version": "1 "},
+                ]
+            )
+        )
+        self.assertEqual(body["algorithms"], [{"algorithm_id": "edge", "algorithm_version": "1"}])
 
 
 if __name__ == "__main__":

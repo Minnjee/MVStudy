@@ -6,6 +6,7 @@
 - list_algorithms / get_algorithm：算法登记目录
 - register_local_file：本地样例文件登记（F1 就绪后由 F1 上传替代）
 """
+from . import models  # 注册算法表元数据，登记逻辑仍由 registry 提供。
 from .dev_app import create_experiments_app
 from .registry import get_algorithm, list_algorithms
 from .routes import experiments_api
