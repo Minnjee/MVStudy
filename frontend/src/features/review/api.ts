@@ -6,6 +6,7 @@ type Finding = {
   file: string
   severity: string
   line_start: number
+  line_end?: number
   title: string
   description: string
   suggestion: string

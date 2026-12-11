@@ -63,6 +63,10 @@ function canLocateLine(line: number) {
     && Number.isInteger(line) && line >= 1 && line <= editorLines.value.length
 }
 
+function lineLabel(start: number, end = start) {
+  return end > start ? '第 ' + start + '–' + end + ' 行' : '第 ' + start + ' 行'
+}
+
 function locateLine(line: number) {
   const input = editor.value
   if (!input || !canLocateLine(line)) return
@@ -141,12 +145,12 @@ function restoreReview() {
                     v-if="canLocateLine(finding.line_start)"
                     type="button"
                     class="review-line-link"
-                    :aria-label="'定位到第 ' + finding.line_start + ' 行'"
+                    :aria-label="lineLabel(finding.line_start, finding.line_end) + '，跳到起始行'"
                     @click="locateLine(finding.line_start)"
                   >
-                    第 {{ finding.line_start }} 行
+                    {{ lineLabel(finding.line_start, finding.line_end) }}
                   </button>
-                  <span v-else>第 {{ finding.line_start }} 行</span>
+                  <span v-else>{{ lineLabel(finding.line_start, finding.line_end) }}</span>
                 </span>
               </div>
               <b>{{ finding.title }}</b>

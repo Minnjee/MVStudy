@@ -28,6 +28,7 @@ class SyntaxFinding(NamedTuple):
     title: str
     description: str
     suggestion: str
+    line_end: int | None = None
 
 
 def syntax_findings(source: str, language: str) -> Iterator[SyntaxFinding]:
@@ -48,6 +49,10 @@ def syntax_findings(source: str, language: str) -> Iterator[SyntaxFinding]:
         )
         return
 
+    context_hint = {
+        "c": "如果这一段依赖宏或头文件，请用课程提供的编译环境核对。",
+        "java": "如果使用了较新的 Java 语法，请确认课程指定的 JDK 版本。",
+    }[language]
     found = 0
     pending = [tree.root_node]
     while pending and found < _MAX_DIAGNOSTICS:
@@ -59,10 +64,16 @@ def syntax_findings(source: str, language: str) -> Iterator[SyntaxFinding]:
                 f"解析器在这一带预期看到 {node.type}。", suggestion,
             )
         elif node.is_error or node.is_missing:
+            start_line = node.start_point.row + 1
+            end_row, end_column = node.end_point
+            # Tree-sitter's end point is exclusive. Column zero excludes that row.
+            end_line = max(start_line, end_row + int(end_column > 0))
             finding = SyntaxFinding(
-                node.start_point.row + 1, "syntax-error", "可能存在语法错误",
-                "解析器无法识别这一带的代码结构。",
-                "先检查标记行和上一行的分号、括号及声明写法，改完后再评审。",
+                start_line, "syntax-error", "这段代码未能解析",
+                "这里可能有语法问题，也可能用到了单文件检查无法识别的写法。",
+                "先检查标记范围的起始行和上一行，看看分号、括号或声明是否完整。"
+                + context_hint,
+                line_end=end_line,
             )
         else:
             if node.has_error:

@@ -21,9 +21,10 @@ def rule_version_for(language: str) -> str:
 def _finding(
     line: int, severity: str, title: str, detail: str, rule: str, suggestion: str,
     *, category: str = "potential_correctness", filename: str = "submission.py",
+    line_end: int | None = None,
 ) -> dict[str, Any]:
     return {"id": str(uuid.uuid4()), "rule": rule, "category": category, "severity": severity, "file": filename,
-            "line_start": line, "line_end": line, "title": title, "description": detail,
+            "line_start": line, "line_end": line if line_end is None else line_end, "title": title, "description": detail,
             "suggestion": suggestion, "confidence": 0.65}
 
 
@@ -81,7 +82,8 @@ def review_source(source: str, language: str) -> list[dict[str, Any]]:
     elif language in _SYNTAX_FILENAMES:
         findings = [
             _finding(issue.line, "warning", issue.title, issue.description,
-                     f"{language}/{issue.rule}", issue.suggestion, filename=filename)
+                     f"{language}/{issue.rule}", issue.suggestion,
+                     filename=filename, line_end=issue.line_end)
             for issue in syntax_findings(source, language)
         ]
     else:
