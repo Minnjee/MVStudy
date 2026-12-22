@@ -6,7 +6,7 @@ import SubmissionDiff from './SubmissionDiff.vue'
 import ReviewSubmissionPicker from './ReviewSubmissionPicker.vue'
 import { fetchReview, reviewSource, reviewSubmission, type Review, type ReviewLanguage } from './api'
 
-const props = defineProps<{ authenticated?: boolean }>()
+const props = defineProps<{ authenticated?: boolean; embedded?: boolean }>()
 const route = inject(routeLocationKey, null)
 const hasSelection = computed(() => props.authenticated && route &&
   ('submission_id' in route.query || 'file_id' in route.query))
@@ -135,16 +135,16 @@ function restoreReview() {
 </script>
 
 <template>
-  <div class="shell">
-    <aside class="rail"><div class="brand">知</div><div class="rail-icon active">⌘</div><div class="rail-icon">▤</div><div class="rail-icon">⚙</div><div class="avatar">助</div></aside>
-    <main>
-      <header><div><div class="eyebrow">TEACHING ASSISTANT / TASK 07</div><h1>代码智能评审</h1><p>静态建议与代码变化检查 · 学生代码不会在此运行</p></div><RouterLink v-if="authenticated" class="badge" to="/">返回首页</RouterLink><span v-else class="badge">本地演示</span></header>
+  <div :class="embedded ? 'embedded-review' : 'shell'">
+    <aside v-if="!embedded" class="rail"><div class="brand">知</div><div class="rail-icon active">⌘</div><div class="rail-icon">▤</div><div class="rail-icon">⚙</div><div class="avatar">助</div></aside>
+    <component :is="embedded ? 'section' : 'main'">
+      <header v-if="!embedded"><div><div class="eyebrow">TEACHING ASSISTANT / TASK 07</div><h1>代码智能评审</h1><p>静态建议与代码变化检查 · 学生代码不会在此运行</p></div><RouterLink v-if="authenticated" class="badge" to="/">返回首页</RouterLink><span v-else class="badge">本地演示</span></header>
       <ReviewSubmissionPicker v-if="authenticated && mayReview" :key="currentActor?.user_id" />
       <div v-if="hasSelection && !target" class="notice error" role="alert">
         {{ mayReview ? '作业链接不完整，请从批改页重新选择版本和文件。' : '当前账号无权评审作业。' }}
-        <RouterLink to="/reviews">返回粘贴评审</RouterLink>
+        <RouterLink :to="{ query: {} }">返回粘贴评审</RouterLink>
       </div>
-      <section v-if="!hasSelection" class="stats"><article><span>评审模式</span><b>静态分析</b><small>不执行学生提交</small></article><article><span>检查维度</span><b>{{ details.checks }}</b><small>按所选语言检查</small></article><article><span>算法工具</span><b>接口待接入</b><small>仅允许预封装教学算法</small></article></section>
+      <section v-if="!hasSelection && !embedded" class="stats"><article><span>评审模式</span><b>静态分析</b><small>不执行学生提交</small></article><article><span>检查维度</span><b>{{ details.checks }}</b><small>按所选语言检查</small></article><article><span>评审范围</span><b>本地检查</b><small>源码不发送给外部模型</small></article></section>
       <form v-if="authenticated && !hasSelection" class="review-lookup" @submit.prevent="restoreReview">
         <label for="review-id">按编号找回评审</label>
         <div class="review-lookup-controls">
@@ -196,7 +196,7 @@ function restoreReview() {
               行号对应这次提交的原文件。
               <RouterLink
                 v-if="!target && mayReview"
-                :to="{ name: 'reviews', query: { submission_id: result.submission_id, file_id: result.file_id } }"
+                :to="{ query: { submission_id: result.submission_id, file_id: result.file_id } }"
               >打开作业对比</RouterLink>
             </p>
             <p v-else-if="!reviewedCode" class="review-location-note">历史评审未保存源码，行号仅供参考。</p>
@@ -229,7 +229,7 @@ function restoreReview() {
         </div>
       </section>
       <footer>助教工作台 <span>·</span> 代码仅用于静态文本检查，不会发送给外部模型或执行</footer>
-    </main>
+    </component>
   </div>
 </template>
 

@@ -1,4 +1,4 @@
-import { getToken, request, signOut } from '../platform'
+import { ApiError, getToken, request, signOut } from '../platform'
 
 type Finding = {
   id: string
@@ -125,4 +125,67 @@ export async function reviewVersions(assignment: string, student: string, signal
     submission_id, revision,
     files: files.filter(file => file.kind === 'code' && file.encoding === 'utf-8' && file.byte_size > 0),
   }))
+}
+
+// 平台请求遇到 401 会清除令牌，页面还需同时移除身份与已展示的内容。
+export function assistantFailure(error: unknown, fallback: string) {
+  if (error instanceof ApiError && error.status === 401) {
+    signOut()
+    return '登录已失效，请重新登录。'
+  }
+  return error instanceof Error ? error.message : fallback
+}
+
+type Course = { case_id: string; version: number }
+type Answer = {
+  status: 'answered' | 'insufficient_evidence'
+  answer: string
+  citations: { material_id: string; locator: string }[]
+}
+
+export function askCourse({ case_id, version }: Course, question: string) {
+  return request<Answer>('/questions', {
+    method: 'POST', body: JSON.stringify({ case_id, version, question }),
+  })
+}
+
+type RunResult = {
+  run_id: string
+  status: 'queued' | 'running' | 'succeeded' | 'failed'
+  outputs?: { file_id: string; label: string }[]
+  error?: { message: string } | null
+}
+
+type RunAction = (Course & {
+  intent: 'run'; algorithm_id: string; algorithm_version: string; input_file_id: string
+}) | { intent: 'run_status'; run_id: string }
+
+export async function runTurn(action: RunAction) {
+  // G1 显式操作只携带登记算法、图片或运行编号，不经过模型分类。
+  const body = action.intent === 'run'
+    ? { ...action, message: '运行教学算法', params: {} }
+    : { ...action, message: '查询运行进度' }
+  const turn = await request<{ state: string; message?: string; result?: RunResult }>('/assistant/turns', {
+    method: 'POST', body: JSON.stringify(body),
+  })
+  if (turn.state === 'needs_input') throw new Error(turn.message || '请补全实验信息。')
+  if (!turn.result?.run_id || (action.intent === 'run_status' && turn.result.run_id !== action.run_id)) {
+    throw new Error('没有收到匹配的运行编号，请先核实运行记录。')
+  }
+  return turn.result
+}
+
+type ClassSummary = {
+  class_id: string; as_of: string; submitted_pairs: number; assigned_pairs: number
+  completion_rate: number | null; run_success_rate: number | null
+  top_topics: { topic: string; count: number }[]
+}
+
+export function classSummary(id: string, from: Date, to: Date, signal: AbortSignal) {
+  const range = new URLSearchParams({ from: from.toISOString(), to: to.toISOString() })
+  return request<ClassSummary>('/classes/' + encodeURIComponent(id) + '/analytics?' + range, { signal })
+}
+
+export async function checkHealth() {
+  return (await request<{ status: string }>('/health', { cache: 'no-store' }))?.status === 'ok'
 }

@@ -56,6 +56,8 @@ function handleSignOut(): void {
         <RouterLink v-if="actor.permissions.includes('case.read')" to="/cases">课程案例</RouterLink>
         <RouterLink v-if="actor.permissions.includes('submission.write')" to="/student/assignments">我的任务</RouterLink>
         <RouterLink v-if="actor.permissions.includes('submission.write')" to="/submissions/inspect-files">作业附件预检</RouterLink>
+        <RouterLink to="/assistant">智能助教</RouterLink>
+        <RouterLink v-if="actor.role_id === 'teacher'" to="/teacher/assistant">教师助教</RouterLink>
         <RouterLink to="/reviews">代码评审</RouterLink>
       </div>
     </section>

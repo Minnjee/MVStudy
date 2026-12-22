@@ -5,7 +5,7 @@ import AdminRolesPage from "./features/platform/AdminRolesPage.vue";
 import AdminUsersPage from "./features/platform/AdminUsersPage.vue";
 import HomePage from "./features/platform/HomePage.vue";
 import LoginPage from "./features/platform/LoginPage.vue";
-import { ReviewWorkbench } from "./features/review";
+import { AssistantPage, ReviewWorkbench } from "./features/review";
 import { currentActor, restoreSession } from "./features/platform/session";
 import AssignmentListPage from "./features/submissions/AssignmentListPage.vue";
 import AssignmentDetailPage from "./features/submissions/AssignmentDetailPage.vue";
@@ -25,6 +25,8 @@ const router = createRouter({
     { path: "/student/assignments", name: "student-assignments", component: AssignmentListPage, meta: { permission: "submission.write", title: "我的任务" } },
     { path: "/student/assignments/:assignmentId", name: "student-assignment", component: AssignmentDetailPage, meta: { permission: "submission.write", title: "任务详情" } },
     { path: "/submissions/inspect-files", component: InspectFilesPage, meta: { permission: "submission.write", title: "作业附件预检" } },
+    { path: "/assistant", name: "assistant", component: AssistantPage, meta: { title: "智能助教" } },
+    { path: "/teacher/assistant", name: "teacher-assistant", component: AssistantPage, props: { teacherMode: true }, meta: { title: "教师助教" } },
     { path: "/reviews", name: "reviews", component: ReviewWorkbench, props: { authenticated: true } },
     { path: "/admin/users", name: "admin-users", component: AdminUsersPage, meta: { permission: "admin.users" } },
     { path: "/admin/roles", name: "admin-roles", component: AdminRolesPage, meta: { permission: "admin.roles" } },

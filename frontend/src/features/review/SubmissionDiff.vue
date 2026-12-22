@@ -41,7 +41,7 @@ void load()
   <section class="comparison" aria-label="作业参考对比">
     <div class="heading">
       <strong>作业评审</strong>
-      <RouterLink to="/reviews">返回粘贴评审</RouterLink>
+      <RouterLink :to="{ query: {} }">返回粘贴评审</RouterLink>
     </div>
     <template v-if="details">
       <h2>{{ details.title }}</h2>

@@ -112,7 +112,7 @@ function toggle() {
         </select>
       </label>
       <RouterLink v-if="file" class="open-submission"
-                  :to="{ name: 'reviews', query: { submission_id: version, file_id: file } }"
+                  :to="{ query: { submission_id: version, file_id: file } }"
                   @click="expanded = false">打开评审</RouterLink>
       <button v-else type="button" disabled>打开评审</button>
       <div v-if="error" role="alert">
